@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#101018" />
   <title>SUPER MARIO BROS. (1985)</title>
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <div class="cabinet">
@@ -34,21 +34,23 @@
     </div>
 
     <div class="touch-controls" aria-label="Touch controls">
-      <div class="dpad">
+      <div class="dpad" role="group" aria-label="Direction pad">
+        <button data-key="ArrowUp" class="dpad-btn dpad-up" aria-label="Up/Jump">▲</button>
         <button data-key="ArrowLeft" class="dpad-btn dpad-left" aria-label="Left">◀</button>
-        <button data-key="ArrowDown" class="dpad-btn dpad-down" aria-label="Down">▼</button>
+        <div class="dpad-center" aria-hidden="true"></div>
         <button data-key="ArrowRight" class="dpad-btn dpad-right" aria-label="Right">▶</button>
+        <button data-key="ArrowDown" class="dpad-btn dpad-down" aria-label="Down">▼</button>
       </div>
-      <div class="ab-btns">
+      <div class="ab-btns" role="group" aria-label="Action buttons">
         <button data-key="ShiftLeft" class="btn-b" aria-label="B Run/Fire">B<small>달리기</small></button>
         <button data-key="Space" class="btn-a" aria-label="A Jump">A<small>점프</small></button>
       </div>
     </div>
   </div>
 
-  <script src="audio.js?v=2"></script>
-  <script src="sprites.js?v=2"></script>
-  <script src="level.js?v=2"></script>
-  <script src="game.js?v=2"></script>
+  <script src="audio.js?v=3"></script>
+  <script src="sprites.js?v=3"></script>
+  <script src="level.js?v=3"></script>
+  <script src="game.js?v=3"></script>
 </body>
 </html>

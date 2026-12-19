@@ -49,10 +49,12 @@
     keys[e.code] = false;
   });
 
-  // True multi-touch + thumb-roll controls for Samsung Internet & all mobile browsers
-  const touchControlsEl = document.querySelector(".touch-controls");
+  // Classic NES Cross D-Pad + Action Buttons multi-touch engine (Samsung Internet tuned)
+  const dpadEl = document.querySelector(".dpad");
+  const abEl = document.querySelector(".ab-btns");
   const touchButtons = Array.from(document.querySelectorAll(".touch-controls button"));
   const touchActiveCodes = new Set();
+  const controlTouchIds = new Set();
 
   function applyTouchCodes(nextCodes) {
     for (const btn of touchButtons) {
@@ -71,66 +73,113 @@
     nextCodes.forEach((c) => touchActiveCodes.add(c));
   }
 
-  function findTouchButtonAt(x, y) {
-    // Allow generous hit padding so thumbs rolling between B and A never miss
-    let hit = document.elementFromPoint(x, y);
-    if (hit) {
-      hit = hit.closest(".touch-controls button");
-      if (hit) return hit;
-    }
-    let best = null;
-    let bestDist = 18; // px forgiveness around each button edge
-    for (const btn of touchButtons) {
-      const r = btn.getBoundingClientRect();
-      const dx = Math.max(r.left - x, 0, x - r.right);
-      const dy = Math.max(r.top - y, 0, y - r.bottom);
-      const d = Math.hypot(dx, dy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = btn;
-      }
-    }
-    return best;
+  function isNearRect(x, y, r, pad) {
+    return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
   }
 
-  if (touchControlsEl) {
-    const syncTouches = (e) => {
-      e.preventDefault();
-      Audio.init();
-      const next = new Set();
-      for (let i = 0; i < e.touches.length; i++) {
-        const t = e.touches[i];
-        const btn = findTouchButtonAt(t.clientX, t.clientY);
-        if (btn) next.add(btn.dataset.key);
+  function sampleDpad(x, y, out) {
+    if (!dpadEl) return false;
+    const r = dpadEl.getBoundingClientRect();
+    if (!isNearRect(x, y, r, 24)) return false;
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const dx = x - cx;
+    const dy = y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist < r.width * 0.08) return true; // tiny deadzone in center
+
+    // Generous Left/Right zones so pressing Right never slips accidentally into Down!
+    if (dx <= -r.width * 0.12) out.add("ArrowLeft");
+    else if (dx >= r.width * 0.12) out.add("ArrowRight");
+
+    // Clear vertical zones for Up (jump assist) and Down (duck/pipe)
+    if (dy <= -r.height * 0.22) out.add("ArrowUp");
+    else if (dy >= r.height * 0.26 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+      out.delete("ArrowLeft");
+      out.delete("ArrowRight");
+      out.add("ArrowDown");
+    }
+    return true;
+  }
+
+  function sampleAB(x, y, out) {
+    if (!abEl) return false;
+    const rZone = abEl.getBoundingClientRect();
+    if (!isNearRect(x, y, rZone, 26)) return false;
+    const btnB = touchButtons.find((b) => b.dataset.key === "ShiftLeft");
+    const btnA = touchButtons.find((b) => b.dataset.key === "Space");
+    if (!btnB || !btnA) return false;
+    const rB = btnB.getBoundingClientRect();
+    const rA = btnA.getBoundingClientRect();
+    const dB = Math.hypot(x - (rB.left + rB.width / 2), y - (rB.top + rB.height / 2));
+    const dA = Math.hypot(x - (rA.left + rA.width / 2), y - (rA.top + rA.height / 2));
+    const radB = rB.width * 0.62;
+    const radA = rA.width * 0.62;
+    let hit = false;
+    if (dB <= radB) { out.add("ShiftLeft"); hit = true; }
+    if (dA <= radA) { out.add("Space"); hit = true; }
+    // Classic NES thumb-roll: touching the bridge between B and A presses BOTH
+    if (!hit && x >= rB.left && x <= rA.right && y >= Math.min(rB.top, rA.top) - 10 && y <= Math.max(rB.bottom, rA.bottom) + 10) {
+      if (dB < rB.width * 0.85 && dA < rA.width * 0.85) {
+        out.add("ShiftLeft");
+        out.add("Space");
+        hit = true;
+      } else if (dA <= dB) {
+        out.add("Space");
+        hit = true;
+      } else {
+        out.add("ShiftLeft");
+        hit = true;
       }
-      // Classic NES thumb roll: touching directly between B and A presses BOTH!
-      const btnB = touchButtons.find((b) => b.dataset.key === "ShiftLeft");
-      const btnA = touchButtons.find((b) => b.dataset.key === "Space");
-      if (btnB && btnA) {
-        const rB = btnB.getBoundingClientRect();
-        const rA = btnA.getBoundingClientRect();
-        for (let i = 0; i < e.touches.length; i++) {
-          const t = e.touches[i];
-          const inBridgeX = t.clientX >= rB.left && t.clientX <= rA.right;
-          const inBridgeY = t.clientY >= Math.min(rB.top, rA.top) && t.clientY <= Math.max(rB.bottom, rA.bottom);
-          if (inBridgeX && inBridgeY) {
-            const distB = Math.hypot(t.clientX - (rB.left + rB.width / 2), t.clientY - (rB.top + rB.height / 2));
-            const distA = Math.hypot(t.clientX - (rA.left + rA.width / 2), t.clientY - (rA.top + rA.height / 2));
-            if (distB < rB.width * 0.78 && distA < rA.width * 0.78) {
-              next.add("ShiftLeft");
-              next.add("Space");
-            }
-          }
+    }
+    return hit;
+  }
+
+  function syncDocumentTouches(e, isStart) {
+    if (isStart) {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const target = t.target;
+        if (target && (target.closest(".top-bar") || target === canvas)) continue;
+        const test = new Set();
+        const inD = sampleDpad(t.clientX, t.clientY, test);
+        const inAB = sampleAB(t.clientX, t.clientY, test);
+        if (inD || inAB) {
+          controlTouchIds.add(t.identifier);
         }
       }
+    }
+    let handled = false;
+    const next = new Set();
+    const aliveIds = new Set();
+    for (let i = 0; i < e.touches.length; i++) {
+      const t = e.touches[i];
+      aliveIds.add(t.identifier);
+      if (controlTouchIds.has(t.identifier)) {
+        handled = true;
+        sampleDpad(t.clientX, t.clientY, next);
+        sampleAB(t.clientX, t.clientY, next);
+      }
+    }
+    for (const id of Array.from(controlTouchIds)) {
+      if (!aliveIds.has(id)) {
+        handled = true;
+        controlTouchIds.delete(id);
+      }
+    }
+    if (handled || controlTouchIds.size === 0 && touchActiveCodes.size > 0) {
+      e.preventDefault();
+      Audio.init();
       applyTouchCodes(next);
-    };
-    touchControlsEl.addEventListener("touchstart", syncTouches, { passive: false });
-    touchControlsEl.addEventListener("touchmove", syncTouches, { passive: false });
-    touchControlsEl.addEventListener("touchend", syncTouches, { passive: false });
-    touchControlsEl.addEventListener("touchcancel", syncTouches, { passive: false });
-    touchControlsEl.addEventListener("contextmenu", (e) => e.preventDefault());
+    }
   }
+
+  document.addEventListener("touchstart", (e) => syncDocumentTouches(e, true), { passive: false });
+  document.addEventListener("touchmove", (e) => syncDocumentTouches(e, false), { passive: false });
+  document.addEventListener("touchend", (e) => syncDocumentTouches(e, false), { passive: false });
+  document.addEventListener("touchcancel", (e) => syncDocumentTouches(e, false), { passive: false });
+  if (dpadEl) dpadEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  if (abEl) abEl.addEventListener("contextmenu", (e) => e.preventDefault());
 
   // Mouse fallback for desktop testing of on-screen buttons
   touchButtons.forEach((btn) => {
@@ -294,6 +343,7 @@
       grounded: false,
       jumping: false,
       jumpHold: false,
+      jumpMinHold: 0,
       jumpGHold: 0.125,
       jumpGFall: 0.4375,
       coyoteTimer: 0,
@@ -785,6 +835,7 @@
       mario.grounded = false;
       mario.jumping = true;
       mario.jumpHold = true;
+      mario.jumpMinHold = 6; // ensures even a quick glass tap clears a 2-tile pipe (32px+)
       mario.coyoteTimer = 0;
       mario.jumpBufferTimer = 0;
       Audio.sfxJump(mario.power > 0);
@@ -889,10 +940,12 @@
 
     // Apply gravity AFTER vertical move (exact NES order!)
     if (!mario.grounded) {
-      if (mario.jumping && mario.jumpHold && isJump() && mario.vy < 0) {
+      if (mario.jumping && mario.jumpHold && (isJump() || mario.jumpMinHold > 0) && mario.vy < 0) {
         mario.vy += mario.jumpGHold;
+        if (mario.jumpMinHold > 0) mario.jumpMinHold--;
       } else {
         mario.jumpHold = false;
+        mario.jumpMinHold = 0;
         mario.vy += mario.jumpGFall;
       }
       if (mario.vy > MAX_FALL) mario.vy = MAX_FALL;
