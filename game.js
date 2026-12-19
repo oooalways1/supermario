@@ -13,19 +13,23 @@
   const TILE = 16;
   const FIXED_DT = 1 / 60;
 
-  // Authentic NES-tuned physics constants (px/frame @ 60fps)
-  const GRAVITY_FALL = 0.42;
-  const GRAVITY_JUMP_HOLD = 0.19;
-  const MAX_FALL = 4.6;
-  const WALK_ACCEL = 0.095;
-  const RUN_ACCEL = 0.145;
-  const RELEASE_DECEL = 0.085;
-  const SKID_DECEL = 0.22;
-  const WALK_MAX = 1.55;
-  const RUN_MAX = 2.65;
-  const JUMP_VEL = -4.25;
-  const JUMP_VEL_FAST = -4.65;
-  const BOUNCE_VEL = -3.0;
+  // Authentic 1985 NES Super Mario Bros. physics constants (px/frame @ 60fps)
+  const MAX_FALL = 4.5;
+  const WALK_ACCEL = 0.072;
+  const RUN_ACCEL = 0.11;
+  const AIR_ACCEL = 0.068;
+  const RELEASE_DECEL = 0.075;
+  const SKID_DECEL = 0.16;
+  const WALK_MAX = 1.5625;
+  const RUN_MAX = 2.5625;
+  const BOUNCE_VEL = -3.2;
+  const BOUNCE_VEL_HIGH = -4.3;
+  // NES Jump tiers (matched to y += vy BEFORE vy += g integration order):
+  //   stand (|vx| < 1.0):   vy0 = -4.0, gHold = 0.125,     gFall = 0.4375  -> 66.0px (4.13t)
+  //   walk  (|vx| < 2.25):  vy0 = -4.0, gHold = 0.1171875, gFall = 0.375   -> 70.3px (4.39t)
+  //   run   (|vx| >= 2.25): vy0 = -5.0, gHold = 0.15625,   gFall = 0.5625  -> 82.5px (5.16t)
+  const COYOTE_FRAMES = 5;
+  const JUMP_BUFFER_FRAMES = 7;
 
   // Input state
   const keys = {};
@@ -45,33 +49,105 @@
     keys[e.code] = false;
   });
 
-  // Multi-touch friendly pointer controls for mobile & Samsung Internet Browser
-  const activePointers = new Map();
-  document.querySelectorAll(".touch-controls button").forEach((btn) => {
-    const code = btn.dataset.key;
-    const press = (e) => {
-      e.preventDefault();
-      Audio.init();
-      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
-      activePointers.set(e.pointerId, code);
-      if (!keys[code]) justPressed[code] = true;
-      keys[code] = true;
-      btn.classList.add("active");
-    };
-    const release = (e) => {
-      e.preventDefault();
-      activePointers.delete(e.pointerId);
-      const stillHeld = Array.from(activePointers.values()).includes(code);
-      if (!stillHeld) {
+  // True multi-touch + thumb-roll controls for Samsung Internet & all mobile browsers
+  const touchControlsEl = document.querySelector(".touch-controls");
+  const touchButtons = Array.from(document.querySelectorAll(".touch-controls button"));
+  const touchActiveCodes = new Set();
+
+  function applyTouchCodes(nextCodes) {
+    for (const btn of touchButtons) {
+      const code = btn.dataset.key;
+      const on = nextCodes.has(code);
+      if (on && !touchActiveCodes.has(code)) {
+        if (!keys[code]) justPressed[code] = true;
+        keys[code] = true;
+        btn.classList.add("active");
+      } else if (!on && touchActiveCodes.has(code)) {
         keys[code] = false;
         btn.classList.remove("active");
       }
+    }
+    touchActiveCodes.clear();
+    nextCodes.forEach((c) => touchActiveCodes.add(c));
+  }
+
+  function findTouchButtonAt(x, y) {
+    // Allow generous hit padding so thumbs rolling between B and A never miss
+    let hit = document.elementFromPoint(x, y);
+    if (hit) {
+      hit = hit.closest(".touch-controls button");
+      if (hit) return hit;
+    }
+    let best = null;
+    let bestDist = 18; // px forgiveness around each button edge
+    for (const btn of touchButtons) {
+      const r = btn.getBoundingClientRect();
+      const dx = Math.max(r.left - x, 0, x - r.right);
+      const dy = Math.max(r.top - y, 0, y - r.bottom);
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = btn;
+      }
+    }
+    return best;
+  }
+
+  if (touchControlsEl) {
+    const syncTouches = (e) => {
+      e.preventDefault();
+      Audio.init();
+      const next = new Set();
+      for (let i = 0; i < e.touches.length; i++) {
+        const t = e.touches[i];
+        const btn = findTouchButtonAt(t.clientX, t.clientY);
+        if (btn) next.add(btn.dataset.key);
+      }
+      // Classic NES thumb roll: touching directly between B and A presses BOTH!
+      const btnB = touchButtons.find((b) => b.dataset.key === "ShiftLeft");
+      const btnA = touchButtons.find((b) => b.dataset.key === "Space");
+      if (btnB && btnA) {
+        const rB = btnB.getBoundingClientRect();
+        const rA = btnA.getBoundingClientRect();
+        for (let i = 0; i < e.touches.length; i++) {
+          const t = e.touches[i];
+          const inBridgeX = t.clientX >= rB.left && t.clientX <= rA.right;
+          const inBridgeY = t.clientY >= Math.min(rB.top, rA.top) && t.clientY <= Math.max(rB.bottom, rA.bottom);
+          if (inBridgeX && inBridgeY) {
+            const distB = Math.hypot(t.clientX - (rB.left + rB.width / 2), t.clientY - (rB.top + rB.height / 2));
+            const distA = Math.hypot(t.clientX - (rA.left + rA.width / 2), t.clientY - (rA.top + rA.height / 2));
+            if (distB < rB.width * 0.78 && distA < rA.width * 0.78) {
+              next.add("ShiftLeft");
+              next.add("Space");
+            }
+          }
+        }
+      }
+      applyTouchCodes(next);
     };
-    btn.addEventListener("pointerdown", press);
-    btn.addEventListener("pointerup", release);
-    btn.addEventListener("pointercancel", release);
-    btn.addEventListener("lostpointercapture", release);
-    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    touchControlsEl.addEventListener("touchstart", syncTouches, { passive: false });
+    touchControlsEl.addEventListener("touchmove", syncTouches, { passive: false });
+    touchControlsEl.addEventListener("touchend", syncTouches, { passive: false });
+    touchControlsEl.addEventListener("touchcancel", syncTouches, { passive: false });
+    touchControlsEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  // Mouse fallback for desktop testing of on-screen buttons
+  touchButtons.forEach((btn) => {
+    const code = btn.dataset.key;
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      Audio.init();
+      if (!keys[code]) justPressed[code] = true;
+      keys[code] = true;
+      btn.classList.add("active");
+    });
+    const up = () => {
+      keys[code] = false;
+      btn.classList.remove("active");
+    };
+    btn.addEventListener("mouseup", up);
+    btn.addEventListener("mouseleave", up);
   });
 
   // Unlock Web Audio on first touch/click anywhere & tap canvas to start
@@ -217,7 +293,11 @@
       facing: 1, // 1 right, -1 left
       grounded: false,
       jumping: false,
-      jumpHold: 0,
+      jumpHold: false,
+      jumpGHold: 0.125,
+      jumpGFall: 0.4375,
+      coyoteTimer: 0,
+      jumpBufferTimer: 0,
       skidding: false,
       ducking: false,
       power, // 0 small, 1 big, 2 fire
@@ -601,9 +681,10 @@
     mario.ducking = down && mario.power > 0 && mario.grounded;
 
     const maxSpeed = run ? RUN_MAX : WALK_MAX;
-    const accel = run ? RUN_ACCEL : WALK_ACCEL;
 
     mario.skidding = false;
+    const accelGround = run ? RUN_ACCEL : WALK_ACCEL;
+    const accel = mario.grounded ? accelGround : AIR_ACCEL;
     if (!mario.ducking && right && !left) {
       if (mario.vx < -0.25 && mario.grounded) {
         mario.vx += SKID_DECEL;
@@ -621,10 +702,14 @@
       }
       mario.facing = -1;
     } else {
-      // Decelerate
+      // Decelerate (gentle air friction keeps NES jumps controllable)
       if (mario.grounded) {
         if (Math.abs(mario.vx) <= RELEASE_DECEL) mario.vx = 0;
         else mario.vx -= Math.sign(mario.vx) * RELEASE_DECEL;
+      } else if (Math.abs(mario.vx) > 0) {
+        const airDecel = 0.015;
+        if (Math.abs(mario.vx) <= airDecel) mario.vx = 0;
+        else mario.vx -= Math.sign(mario.vx) * airDecel;
       }
     }
 
@@ -674,28 +759,39 @@
       }
     }
 
-    // Jumping
-    if (jumpPressed() && mario.grounded) {
-      mario.vy = Math.abs(mario.vx) > 1.8 ? JUMP_VEL_FAST : JUMP_VEL;
+    // Track coyote time & jump input buffer (feels razor-sharp on touch & keyboard)
+    if (mario.grounded) mario.coyoteTimer = COYOTE_FRAMES;
+    else if (mario.coyoteTimer > 0) mario.coyoteTimer--;
+
+    if (jumpPressed()) mario.jumpBufferTimer = JUMP_BUFFER_FRAMES;
+    else if (mario.jumpBufferTimer > 0) mario.jumpBufferTimer--;
+
+    // Authentic 3-tier NES Jump launch
+    if (mario.jumpBufferTimer > 0 && mario.coyoteTimer > 0) {
+      const avx = Math.abs(mario.vx);
+      if (avx >= 2.25) {
+        mario.vy = -5.0;
+        mario.jumpGHold = 0.15625;
+        mario.jumpGFall = 0.5625;
+      } else if (avx >= 1.0) {
+        mario.vy = -4.0;
+        mario.jumpGHold = 0.1171875;
+        mario.jumpGFall = 0.375;
+      } else {
+        mario.vy = -4.0;
+        mario.jumpGHold = 0.125;
+        mario.jumpGFall = 0.4375;
+      }
       mario.grounded = false;
       mario.jumping = true;
-      mario.jumpHold = 18;
+      mario.jumpHold = true;
+      mario.coyoteTimer = 0;
+      mario.jumpBufferTimer = 0;
       Audio.sfxJump(mario.power > 0);
     }
 
-    // Variable jump gravity
-    if (mario.jumping && isJump() && mario.jumpHold > 0 && mario.vy < 0) {
-      mario.vy += GRAVITY_JUMP_HOLD;
-      mario.jumpHold--;
-    } else {
-      mario.vy += GRAVITY_FALL;
-      mario.jumping = false;
-    }
-    if (mario.vy > MAX_FALL) mario.vy = MAX_FALL;
-
-    // Horizontal move & tile collision
+    // Horizontal move & tile collision (top, mid, bottom for Big Mario accuracy)
     mario.x += mario.vx;
-    // Prevent moving off left edge of camera
     if (mario.x < camX) {
       mario.x = camX;
       mario.vx = 0;
@@ -705,32 +801,45 @@
       mario.vx = 0;
     }
 
+    const midY = mario.y + mario.h * 0.5;
     if (mario.vx > 0) {
       const rightX = mario.x + mario.w;
-      if (isSolidAt(rightX, mario.y + 2) || isSolidAt(rightX, mario.y + mario.h - 2)) {
+      if (
+        isSolidAt(rightX, mario.y + 1.5) ||
+        isSolidAt(rightX, midY) ||
+        isSolidAt(rightX, mario.y + mario.h - 1.5)
+      ) {
         mario.x = Math.floor(rightX / TILE) * TILE - mario.w - 0.01;
         mario.vx = 0;
       }
     } else if (mario.vx < 0) {
-      if (isSolidAt(mario.x, mario.y + 2) || isSolidAt(mario.x, mario.y + mario.h - 2)) {
+      if (
+        isSolidAt(mario.x, mario.y + 1.5) ||
+        isSolidAt(mario.x, midY) ||
+        isSolidAt(mario.x, mario.y + mario.h - 1.5)
+      ) {
         mario.x = (Math.floor(mario.x / TILE) + 1) * TILE + 0.01;
         mario.vx = 0;
       }
     }
 
-    // Vertical move & tile collision
+    // Vertical move FIRST (exact NES 6502 integration order -> exact 4.1t / 4.4t / 5.2t arcs!)
     mario.y += mario.vy;
     mario.grounded = false;
 
     if (mario.vy >= 0) {
       const footY = mario.y + mario.h;
-      if (isSolidAt(mario.x + 2, footY) || isSolidAt(mario.x + mario.w - 2, footY)) {
+      if (isSolidAt(mario.x + 1.5, footY) || isSolidAt(mario.x + mario.w - 1.5, footY)) {
         mario.y = Math.floor(footY / TILE) * TILE - mario.h;
         mario.vy = 0;
         mario.grounded = true;
+        mario.jumping = false;
+        mario.jumpHold = false;
         mario.stompCombo = 0;
       }
     } else {
+      const leftX = mario.x + 1.5;
+      const rightX = mario.x + mario.w - 1.5;
       const headX = mario.x + mario.w / 2;
       const headTx = Math.floor(headX / TILE);
       const headTy = Math.floor(mario.y / TILE);
@@ -739,13 +848,54 @@
       if (headTile && headTile.type === "hidden") {
         hitBlock(headTx, headTy);
         mario.y = (headTy + 1) * TILE;
-        mario.vy = 0.2;
-      } else if (isSolidAt(mario.x + 2, mario.y) || isSolidAt(mario.x + mario.w - 2, mario.y)) {
-        const hitTx = isSolidAt(headX, mario.y) ? headTx : (isSolidAt(mario.x + 2, mario.y) ? Math.floor((mario.x + 2) / TILE) : Math.floor((mario.x + mario.w - 2) / TILE));
-        hitBlock(hitTx, headTy);
-        mario.y = (headTy + 1) * TILE;
         mario.vy = 0.25;
+        mario.jumpHold = false;
+      } else {
+        const hitL = isSolidAt(leftX, mario.y);
+        const hitC = isSolidAt(headX, mario.y);
+        const hitR = isSolidAt(rightX, mario.y);
+        if (hitL || hitC || hitR) {
+          // NES-style corner forgiveness: nudge around 4px edge graze instead of bonking
+          if (!hitC && hitL && !hitR) {
+            const tileRightEdge = (Math.floor(leftX / TILE) + 1) * TILE;
+            if (tileRightEdge - leftX <= 4.5) {
+              mario.x = tileRightEdge - 1.5;
+            } else {
+              hitBlock(Math.floor(leftX / TILE), headTy);
+              mario.y = (headTy + 1) * TILE;
+              mario.vy = 0.25;
+              mario.jumpHold = false;
+            }
+          } else if (!hitC && hitR && !hitL) {
+            const tileLeftEdge = Math.floor(rightX / TILE) * TILE;
+            if (rightX - tileLeftEdge <= 4.5) {
+              mario.x = tileLeftEdge - mario.w + 1.5;
+            } else {
+              hitBlock(Math.floor(rightX / TILE), headTy);
+              mario.y = (headTy + 1) * TILE;
+              mario.vy = 0.25;
+              mario.jumpHold = false;
+            }
+          } else {
+            const hitTx = hitC ? headTx : (hitL ? Math.floor(leftX / TILE) : Math.floor(rightX / TILE));
+            hitBlock(hitTx, headTy);
+            mario.y = (headTy + 1) * TILE;
+            mario.vy = 0.25;
+            mario.jumpHold = false;
+          }
+        }
       }
+    }
+
+    // Apply gravity AFTER vertical move (exact NES order!)
+    if (!mario.grounded) {
+      if (mario.jumping && mario.jumpHold && isJump() && mario.vy < 0) {
+        mario.vy += mario.jumpGHold;
+      } else {
+        mario.jumpHold = false;
+        mario.vy += mario.jumpGFall;
+      }
+      if (mario.vy > MAX_FALL) mario.vy = MAX_FALL;
     }
 
     // Collect floating coins (in 1-1 bonus room & 1-2)
@@ -1045,10 +1195,19 @@
           continue;
         }
 
-        const stomping = mario.vy > 0 && (mario.y + mario.h - mario.vy) <= en.y + en.h * 0.65;
+        const stomping = mario.vy > 0 && (mario.y + mario.h - mario.vy) <= en.y + en.h * 0.72;
         if (stomping) {
-          mario.vy = BOUNCE_VEL;
-          mario.jumping = false;
+          if (isJump()) {
+            mario.vy = BOUNCE_VEL_HIGH;
+            mario.jumping = true;
+            mario.jumpHold = true;
+            mario.jumpGHold = 0.14;
+            mario.jumpGFall = 0.42;
+          } else {
+            mario.vy = BOUNCE_VEL;
+            mario.jumping = false;
+            mario.jumpHold = false;
+          }
           if (en.type === "goomba") {
             en.state = "flat";
             en.timer = 26;

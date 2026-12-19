@@ -171,8 +171,8 @@ kbd {
 }
 
 .btn-a, .btn-b {
-  width: 68px;
-  height: 68px;
+  width: 72px;
+  height: 72px;
   border-radius: 50% !important;
   font-size: 22px;
   line-height: 1;
@@ -260,9 +260,9 @@ kbd {
     gap: 5px;
   }
   .btn-a, .btn-b {
-    width: 60px;
-    height: 60px;
-    font-size: 19px;
+    width: 66px;
+    height: 66px;
+    font-size: 20px;
   }
   .btn-b {
     margin-top: 20px;
