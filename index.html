@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#101018" />
+  <title>SUPER MARIO BROS. (1985)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="cabinet">
+    <div class="top-bar">
+      <button id="btn-mute" type="button">🔊 SOUND</button>
+      <button id="btn-start" type="button">▶ START / PAUSE</button>
+      <button id="btn-fullscreen" type="button">⛶ 가로 전체화면</button>
+      <button id="btn-restart" type="button">↻ RESTART</button>
+    </div>
+
+    <div class="screen-frame">
+      <canvas id="game" width="256" height="240" tabindex="0"></canvas>
+    </div>
+
+    <div class="controls-bar">
+      <div class="keys">
+        <span><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> 이동</span>
+        <span><kbd>↓</kbd> / <kbd>S</kbd> 숙이기·파이프</span>
+        <span><kbd>Z</kbd> / <kbd>Space</kbd> / <kbd>↑</kbd> 점프</span>
+        <span><kbd>X</kbd> / <kbd>Shift</kbd> 달리기·파이어볼</span>
+        <span><kbd>Enter</kbd> 시작·일시정지</span>
+        <span><kbd>M</kbd> 음소거</span>
+      </div>
+    </div>
+
+    <div class="touch-controls" aria-label="Touch controls">
+      <div class="dpad">
+        <button data-key="ArrowLeft" class="dpad-btn dpad-left" aria-label="Left">◀</button>
+        <button data-key="ArrowDown" class="dpad-btn dpad-down" aria-label="Down">▼</button>
+        <button data-key="ArrowRight" class="dpad-btn dpad-right" aria-label="Right">▶</button>
+      </div>
+      <div class="ab-btns">
+        <button data-key="ShiftLeft" class="btn-b" aria-label="B Run/Fire">B<small>달리기</small></button>
+        <button data-key="Space" class="btn-a" aria-label="A Jump">A<small>점프</small></button>
+      </div>
+    </div>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="sprites.js"></script>
+  <script src="level.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
